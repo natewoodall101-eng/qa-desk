@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import queue
+import shutil
 import sys
 import tempfile
 import threading
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import analyze  # noqa: E402
+import duplicate  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8878"))
 MAX_BYTES = 8 * 1024 ** 3
@@ -33,7 +35,7 @@ def worker():
     except OSError:
         pass
     while True:
-        jid, path, name = WORK.get()
+        jid, path, name, action, source_hash = WORK.get()
         job = JOBS[jid]
         job["state"] = "running"
 
@@ -41,7 +43,20 @@ def worker():
             job["pct"], job["msg"] = round(p, 3), msg
 
         try:
-            job["report"] = analyze.analyze(path, name=name, progress=progress)
+            if action == "/scan":
+                job["report"], _ = duplicate.scan(path)
+            elif action == "/duplicate":
+                export_dir = os.path.join(analyze.REPORTS, "exports", jid)
+                os.makedirs(export_dir)
+                try:
+                    export_name = "duplicate" + os.path.splitext(name)[1].lower()
+                    job["report"] = duplicate.create(path, os.path.join(export_dir, export_name), source_hash)
+                    job["report"]["download"] = f"/reports/exports/{jid}/{export_name}"
+                except Exception:
+                    shutil.rmtree(export_dir)
+                    raise
+            else:
+                job["report"] = analyze.analyze(path, name=name, progress=progress)
             job["state"] = "done"
         except Exception as ex:
             job["state"], job["error"] = "error", f"{type(ex).__name__}: {ex}"
@@ -82,18 +97,30 @@ class Handler(BaseHTTPRequestHandler):
             full = os.path.realpath(os.path.join(analyze.REPORTS, path[9:]))
             if full.startswith(os.path.realpath(analyze.REPORTS) + os.sep) and os.path.isfile(full):
                 with open(full, "rb") as f:
-                    return self.send(200, f.read(), mimetypes.guess_type(full)[0] or "application/octet-stream")
+                    self.send_response(200)
+                    self.send_header("Content-Type", mimetypes.guess_type(full)[0] or "application/octet-stream")
+                    self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+                return
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self.path.startswith("/analyze"):
+        url = urllib.parse.urlparse(self.path)
+        if url.path not in ("/analyze", "/scan", "/duplicate"):
             return self.send(404, {"error": "not found"})
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        q = urllib.parse.parse_qs(url.query)
         name = os.path.basename(q.get("name", ["file"])[0]) or "file"
+        source_hash = q.get("sha256", [""])[0]
+        if url.path != "/analyze" and os.path.splitext(name)[1].lower() not in duplicate.EXTENSIONS:
+            return self.send(400, {"error": "Choose an MP4 or MOV file."})
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
+        if length <= 0:
+            return self.send(400, {"error": "Choose a nonempty file."})
         if length > MAX_BYTES:
             return self.send(413, {"error": "file is over 8 GB"})
         tmpdir = tempfile.mkdtemp(prefix="qad_up_")
@@ -112,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "upload was cut off"})
         jid = uuid.uuid4().hex[:12]
         JOBS[jid] = {"state": "queued", "pct": 0, "msg": "Waiting", "name": name}
-        WORK.put((jid, path, name))
+        WORK.put((jid, path, name, url.path, source_hash))
         self.send(200, {"job": jid})
 
 

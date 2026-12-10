@@ -31,3 +31,16 @@ Command line: `.venv/bin/python analyze.py FILE` and
 
 Reports are written to `reports/<id>/` (report.json, provenance.json, flagged frames).
 Hands note: the detector cannot count fingers; it flags hands it loses or cannot make sense of.
+
+## Verified duplicate export
+
+Choose **Scan source and create duplicate**, then select an MP4 or MOV.
+Review the source scan, choose **Create duplicate**, and export the verified
+file from the comparison. QA Desk removes recognized legacy QuickTime GPS
+fields when the source scan permits it. It preserves track data and media bytes
+and checks both file hashes. Sources with detected provenance markers or
+ambiguous structure receive a byte-for-byte copy. The scan reports embedded C2PA validation, signer trust, and recorded actions.
+Credential verification requires Python 3.10+ and uses local data, with remote
+manifest fetching and online revocation checks disabled. If the validator is
+unavailable, QA Desk exports a byte-for-byte copy.
+Export files are stored locally under `reports/exports/`.

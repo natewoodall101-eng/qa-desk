@@ -87,7 +87,13 @@
 <body>
 <main>
   <h1>QA Desk</h1>
-  <p class="sub">Drop a video or image to see what to look at before you post or re-roll. It only reads: the file and its AI labels are never changed. <span id="base"></span></p>
+  <p class="sub">Check picture quality or scan source information and make a verified video duplicate. <span id="base"></span></p>
+
+  <label for="workflow">Workflow</label>
+  <select id="workflow">
+    <option value="scan">Scan source and create duplicate (MP4 or MOV)</option>
+    <option value="analyze">Check picture quality</option>
+  </select>
 
   <div id="drop" tabindex="0" role="button" aria-label="Choose files to check">
     <strong>Drop videos or images here</strong>
@@ -139,7 +145,94 @@ function walk(entry) {
   });
 }
 
-function run(files) { files.filter(f => MEDIA.test(f.name)).forEach(one); }
+function run(files) {
+  const workflow = document.getElementById('workflow').value;
+  files.filter(f => MEDIA.test(f.name)).forEach(file => {
+    if (workflow === 'scan') sourceWorkflow(file);
+    else one(file);
+  });
+}
+
+async function submitVideo(file, action, hash = '') {
+  const params = new URLSearchParams({name: file.name, sha256: hash});
+  const response = await fetch('/' + action + '?' + params, {method: 'POST', body: file});
+  const submission = await response.json();
+  if (!response.ok) throw new Error(submission.error);
+  while (true) {
+    await new Promise(resolve => setTimeout(resolve, 700));
+    const status = await fetch('/job/' + submission.job);
+    if (!status.ok) throw new Error('The job is no longer available.');
+    const job = await status.json();
+    if (job.state === 'error') throw new Error(job.error);
+    if (job.state === 'done') return job.report;
+  }
+}
+
+function listSource(title, items) {
+  return `<details><summary>${esc(title)} (${items.length})</summary><ul>${
+    items.map(item => `<li>${esc(item)}</li>`).join('')}</ul></details>`;
+}
+
+async function sourceWorkflow(file) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<div class="head"><strong>${esc(file.name)}</strong></div>
+    <div class="body"><p role="status">Scanning source information…</p>
+    <div data-source></div><button hidden>Create duplicate</button><div data-verification></div></div>`;
+  results.prepend(card);
+  bar.hidden = false;
+  const status = card.querySelector('[role="status"]');
+  const button = card.querySelector('button');
+  try {
+    const source = await submitVideo(file, 'scan');
+    card.querySelector('[data-source]').innerHTML = `<p>${esc(source.kind)} · ${esc(source.structure)}</p>
+      <p>${esc(source.verdict_text)}. ${esc(source.c2pa.status)}.</p>
+      ${listSource('Source indicators', [
+        ...source.labels.map(x => x.source + ' · ' + x.detail),
+        ...source.fingerprints.map(x => x.type + ' · ' + x.value)
+      ])}
+      ${source.c2pa.manifest ? `<details><summary>Content Credentials</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify({
+        manifest: source.c2pa.manifest, signer: source.c2pa.signature,
+        history: source.c2pa.history, validation: source.c2pa.validation
+      }, null, 2))}</pre></details>` : ''}
+      ${listSource('Source metadata', source.tags.map(x => x.where + ' · ' + x.key + ' · ' + x.value))}
+      ${source.notes.length ? listSource('Scan notes', source.notes) : ''}`;
+    status.textContent = 'Source scan complete.';
+    button.hidden = false;
+    button.onclick = async () => {
+      button.disabled = true;
+      status.textContent = 'Creating and verifying the duplicate…';
+      try {
+        const result = await submitVideo(file, 'duplicate', source.sha256);
+        status.textContent = result.status;
+        const panel = card.querySelector('[data-verification]');
+        panel.innerHTML = `<p>Media payload and track data preserved.</p>
+          ${listSource('Removed fields', result.removed.map(x => x.join(' · ')))}
+          ${listSource('Retained fields', result.retained.map(x => x.join(' · ')))}
+          ${listSource('Retained indicators', [
+            ...result.duplicate.labels.map(x => x.source + ' · ' + x.detail),
+            ...result.duplicate.fingerprints.map(x => x.type + ' · ' + x.value)
+          ])}
+          ${listSource('Verification', [
+            'Source SHA-256 · ' + result.source.sha256,
+            'Duplicate SHA-256 · ' + result.duplicate.sha256
+          ])}`;
+        const link = document.createElement('a');
+        link.href = result.download;
+        link.download = file.name.replace(/(\.[^.]+)$/, '-duplicate$1');
+        link.textContent = 'Export verified duplicate';
+        panel.append(link);
+        button.hidden = true;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
 
 async function one(file) {
   const card = document.createElement('div');

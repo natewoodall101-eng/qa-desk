@@ -3,3 +3,5 @@ opencv-python-headless
 mediapipe==0.10.21
 pyobjc-framework-Vision
 pyobjc-framework-Quartz
+
+c2pa-python==0.39.1; python_version >= "3.10"
