@@ -1,0 +1,6 @@
+.venv/
+reports/
+baseline.json
+baseline.log
+__pycache__/
+.DS_Store

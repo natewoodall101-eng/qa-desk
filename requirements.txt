@@ -1,0 +1,5 @@
+numpy<2
+opencv-python-headless
+mediapipe==0.10.21
+pyobjc-framework-Vision
+pyobjc-framework-Quartz
