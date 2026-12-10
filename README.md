@@ -83,3 +83,33 @@ hashes on the generated fixtures. The supported privacy field is legacy
 QuickTime GPS, and the supported test fields are the two namespaced keys with
 their exact classroom values. A file with no detected source indicators has
 unknown origin.
+
+## Install the double-click launcher on macOS
+
+Install [Homebrew](https://brew.sh/) if you do not already have it. Open
+Terminal and run these commands from this project folder:
+
+```sh
+brew install python@3.12 ffmpeg exiftool
+bash install-macos.sh
+```
+
+Open Finder, choose **Go → Go to Folder**, and enter
+`~/Applications/QA Desk.app`. Double-click QA Desk to open its local interface
+in your default browser. The installer builds the launcher with macOS's
+AppleScript compiler. The local runtime and exports live under
+`~/Library/Application Support/QA Desk`. Startup errors are recorded in
+`~/Library/Logs/QA Desk.log`. After installation, normal use works offline.
+
+To run a sample through the app, generate the classroom fixtures using the
+installed runtime from this project folder:
+
+```sh
+mkdir -p classroom-fixtures
+PYTHONPATH=tests "$HOME/Library/Application Support/QA Desk/.venv/bin/python" \
+  -c 'from pathlib import Path; from test_duplicate import build_fixtures; build_fixtures(Path("classroom-fixtures"))'
+```
+
+Open `classroom-fixtures/synthetic.mp4` in QA Desk, click **Process File**,
+and expand **Removed fields** to see both synthetic values. Export the
+duplicate and open it from your downloads to confirm playback.

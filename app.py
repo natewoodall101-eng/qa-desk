@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.unquote(self.path.split("?")[0])
+        if path == "/health":
+            return self.send(200, b"qa-desk-ready\n", "text/plain; charset=utf-8")
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "page.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
