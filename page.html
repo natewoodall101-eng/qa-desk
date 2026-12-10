@@ -153,7 +153,7 @@ function run(files) {
   });
 }
 
-async function submitVideo(file, action, hash = '') {
+async function submitVideo(file, action, hash = '', onProgress = () => {}) {
   const params = new URLSearchParams({name: file.name, sha256: hash});
   const response = await fetch('/' + action + '?' + params, {method: 'POST', body: file});
   const submission = await response.json();
@@ -165,6 +165,7 @@ async function submitVideo(file, action, hash = '') {
     const job = await status.json();
     if (job.state === 'error') throw new Error(job.error);
     if (job.state === 'done') return job.report;
+    onProgress(job.msg, job.pct);
   }
 }
 
@@ -178,13 +179,19 @@ async function sourceWorkflow(file) {
   card.className = 'card';
   card.innerHTML = `<div class="head"><strong>${esc(file.name)}</strong></div>
     <div class="body"><p role="status">Scanning source information…</p>
-    <div data-source></div><button hidden>Create duplicate</button><div data-verification></div></div>`;
+    <progress max="1" value="0" aria-label="Processing progress"></progress>
+    <div data-source></div><button hidden>Process File</button><div data-verification></div></div>`;
   results.prepend(card);
   bar.hidden = false;
   const status = card.querySelector('[role="status"]');
   const button = card.querySelector('button');
+  const progress = card.querySelector('progress');
+  const updateProgress = (message, fraction) => {
+    status.textContent = message;
+    progress.value = fraction;
+  };
   try {
-    const source = await submitVideo(file, 'scan');
+    const source = await submitVideo(file, 'scan', '', updateProgress);
     card.querySelector('[data-source]').innerHTML = `<p>${esc(source.kind)} · ${esc(source.structure)}</p>
       <p>${esc(source.verdict_text)}. ${esc(source.c2pa.status)}.</p>
       ${listSource('Source indicators', [
@@ -193,20 +200,30 @@ async function sourceWorkflow(file) {
       ])}
       ${source.c2pa.manifest ? `<details><summary>Content Credentials</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify({
         manifest: source.c2pa.manifest, signer: source.c2pa.signature,
-        history: source.c2pa.history, validation: source.c2pa.validation
+        history: source.c2pa.history, validation: source.c2pa.validation,
+        c2patool: source.c2patool?.validation_state ?? source.c2patool?.status
       }, null, 2))}</pre></details>` : ''}
       ${listSource('Source metadata', source.tags.map(x => x.where + ' · ' + x.key + ' · ' + x.value))}
+      ${listSource('File properties', [
+        source.technical.format.format_name,
+        ...source.technical.streams.map(stream => [
+          stream.codec_type, stream.codec_name, stream.width && `${stream.width}×${stream.height}`
+        ].filter(Boolean).join(' · '))
+      ])}
+      ${source.exiftool ? listSource('ExifTool metadata', Object.entries(source.exiftool)
+        .filter(([key]) => key !== 'SourceFile' && !key.startsWith('System:'))
+        .map(([key, value]) => key + ' · ' + JSON.stringify(value))) : ''}
       ${source.notes.length ? listSource('Scan notes', source.notes) : ''}`;
-    status.textContent = 'Source scan complete.';
+    updateProgress('Source scan complete.', 1);
     button.hidden = false;
     button.onclick = async () => {
       button.disabled = true;
-      status.textContent = 'Creating and verifying the duplicate…';
+      updateProgress('Creating and verifying the duplicate…', 0);
       try {
-        const result = await submitVideo(file, 'duplicate', source.sha256);
-        status.textContent = result.status;
+        const result = await submitVideo(file, 'duplicate', source.sha256, updateProgress);
+        updateProgress(result.status, 1);
         const panel = card.querySelector('[data-verification]');
-        panel.innerHTML = `<p>Media payload and track data preserved.</p>
+        panel.innerHTML = `<p>Playback verified by FFmpeg. Original container format and encoded streams preserved.</p>
           ${listSource('Removed fields', result.removed.map(x => x.join(' · ')))}
           ${listSource('Retained fields', result.retained.map(x => x.join(' · ')))}
           ${listSource('Retained indicators', [

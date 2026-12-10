@@ -1,6 +1,6 @@
 # QA Desk
 
-Local, read-only quality check for videos and images (macOS, Python 3.9+).
+Local picture-quality checks and verified classroom video duplicates for macOS (Python 3.10+ for credential verification).
 Drop a file on the page and it shows what to look at: flicker, shimmer,
 sudden changes, camera jitter, soft and repeated frames, hands, faces,
 on-screen text, size and compression, plus the AI labels the file carries.
@@ -32,15 +32,54 @@ Command line: `.venv/bin/python analyze.py FILE` and
 Reports are written to `reports/<id>/` (report.json, provenance.json, flagged frames).
 Hands note: the detector cannot count fingers; it flags hands it loses or cannot make sense of.
 
-## Verified duplicate export
+## Classroom duplicate experiment
 
-Choose **Scan source and create duplicate**, then select an MP4 or MOV.
-Review the source scan, choose **Create duplicate**, and export the verified
-file from the comparison. QA Desk removes recognized legacy QuickTime GPS
-fields when the source scan permits it. It preserves track data and media bytes
-and checks both file hashes. Sources with detected provenance markers or
-ambiguous structure receive a byte-for-byte copy. The scan reports embedded C2PA validation, signer trust, and recorded actions.
-Credential verification requires Python 3.10+ and uses local data, with remote
-manifest fetching and online revocation checks disabled. If the validator is
-unavailable, QA Desk exports a byte-for-byte copy.
-Export files are stored locally under `reports/exports/`.
+Install FFmpeg and FFprobe before launching QA Desk. Install ExifTool for an
+additional read-only metadata inventory and a current c2patool release with
+`--settings` support for a second C2PA report. QA Desk uses its Python C2PA
+validator for the export decision. Credential validation runs with remote
+manifest fetching and online revocation checks disabled. The desktop launcher
+includes the default Apple Silicon and Intel Homebrew binary locations.
+
+Choose **Scan source and create duplicate**, select an MP4 or MOV, and click
+**Process File**. After QA Desk checks the duplicate, choose **Export verified
+duplicate**. The original and export hashes appear in the comparison.
+Successful exports are stored under `reports/exports/`.
+
+The processor edits selected metadata boxes in a separate file and keeps their
+sizes and offsets fixed. This avoids a remux for the supported fields. FFprobe
+compares stream properties and FFmpeg decodes the duplicate to check playback.
+Files with detected origin disclosures receive an exact copy. The same fallback
+applies when C2PA inspection is unavailable.
+
+### Reproduce the experiment
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The tests generate the reference, GPS, synthetic-marker, and alternate-encoder
+videos locally. To keep the fixtures for use in the interface:
+
+```sh
+mkdir -p classroom-fixtures
+PYTHONPATH=tests .venv/bin/python -c 'from pathlib import Path; from test_duplicate import build_fixtures; build_fixtures(Path("classroom-fixtures"))'
+```
+
+Set `QA_DESK_SIGNED_SAMPLE` to the path of a signed MP4 to also run the signed
+fixture check. The [C2PA SDK's signed test video](https://github.com/contentauth/c2pa-rs/blob/main/sdk/tests/fixtures/video1.mp4)
+uses a test signer and can be inspected locally after downloading it.
+
+| Fixture | Observed result |
+| --- | --- |
+| Ordinary MOV | The legacy QuickTime GPS field was removed. |
+| Synthetic MP4 | Both `org.qadesk.school` fields were removed. Their keys and fixed fixture values were absent from the resulting file bytes. |
+| Reference and alternate encoder | Exact copies. FFprobe still identified the alternate MPEG-4 encoder. |
+| MP4 with a third-party AIGC indicator | Exact copy, including the third-party indicator. |
+| Signed C2PA MP4 | Exact copy. The Python validator reported a valid credential with an untrusted test signer. |
+
+The automated comparisons found matching encoded stream and decoded frame
+hashes on the generated fixtures. The supported privacy field is legacy
+QuickTime GPS, and the supported test fields are the two namespaced keys with
+their exact classroom values. A file with no detected source indicators has
+unknown origin.

@@ -3,8 +3,8 @@
 
 .venv/bin/python app.py      then open http://127.0.0.1:8878
 Files never leave this Mac. The page sends a file to this local server, which
-reads its provenance, measures picture quality, saves a report under reports/
-and deletes its temporary copy. The original file is never changed.
+can scan provenance, measure picture quality, or create a verified duplicate.
+It saves results under reports/ and deletes the temporary upload.
 """
 import json
 import mimetypes
@@ -45,12 +45,13 @@ def worker():
         try:
             if action == "/scan":
                 job["report"], _ = duplicate.scan(path)
+                job["report"]["name"] = name
             elif action == "/duplicate":
                 export_dir = os.path.join(analyze.REPORTS, "exports", jid)
                 os.makedirs(export_dir)
                 try:
                     export_name = "duplicate" + os.path.splitext(name)[1].lower()
-                    job["report"] = duplicate.create(path, os.path.join(export_dir, export_name), source_hash)
+                    job["report"] = duplicate.create(path, os.path.join(export_dir, export_name), source_hash, progress)
                     job["report"]["download"] = f"/reports/exports/{jid}/{export_name}"
                 except Exception:
                     shutil.rmtree(export_dir)
